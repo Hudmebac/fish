@@ -32,9 +32,26 @@ const _aim = new THREE.Vector3();
 
 // Growth mode: step i+1 (level i+1) needs level x MULT points. Swimming adds
 // level x RATE x movement x food per second, so a full belly and strong
-// swimming grow the fish faster at every level.
+// swimming grow the fish faster at every level. Eating is the main way to
+// grow: swimming alone adds little, and it stops while food is low.
+//
+// Growth is also slow by itself. A food chain lifts it: the first meal sets a
+// multiplier of 1.0, each next meal within 10 s adds 0.1 (1.1, 1.2, 1.3...),
+// and 10 s without food drops the multiplier to 0.5. Every growth point, from
+// swimming or from a meal, is multiplied by this value.
 const GROWTH_LEVEL_MULT = 1;
-const GROWTH_XP_RATE = 0.13;
+const GROWTH_XP_RATE = 0.02;
+const GROWTH_FOOD_FLOOR = 20;
+const GROWTH_CHAIN_WINDOW = 10;
+const GROWTH_CHAIN_BASE = 0.5;
+const GROWTH_CHAIN_START = 1;
+const GROWTH_CHAIN_STEP = 0.1;
+
+// Health: a predator hit takes a big bite out of the bar (the mode factor in
+// habitats.js scales it), and time alone gives only a very slow trickle back.
+// Food is the real way to heal.
+const HUNTER_HIT_DAMAGE = 24;
+const HEALTH_TIME_REGEN = 0.12;
 
 const BACKS = ['#1f6fae', '#2f8f56', '#c85a30', '#8a54c0', '#2c3f52', '#d8a83a'];
 const ACCENTS = ['#06253a', '#0f3a1c', '#3a1206', '#2a1040', '#101a20', '#4a3006'];
@@ -813,6 +830,8 @@ export class Sim {
       growth: 0,
       growTarget: 0,
       need: GROWTH_LEVEL_MULT,
+      combo: GROWTH_CHAIN_BASE,
+      comboT: GROWTH_CHAIN_WINDOW,
     };
     this.seen = new Set();
     this.tips = new Set();
@@ -1093,7 +1112,7 @@ export class Sim {
     this.burst(t.group.position, 18, 1.2);
     this.stats.food = Math.min(100, this.stats.food + 25);
     this.stats.health = Math.min(100, this.stats.health + 8);
-    if (this.mode.id === 'growth') this.addGrowth(0.5);
+    if (this.mode.id === 'growth') this.addGrowth(0.2);
     this.showHint(`Treasure found · ${this.run.treasure} in this swim`, 4200);
     this.updateHud(true);
   }
@@ -1467,7 +1486,7 @@ export class Sim {
       this.sfx.hurt();
       this.player.pos.addScaledVector(this.life.hitDir, 0.5);
       this.burst(this.player.pos, 14, 0.9);
-      this.stats.health -= 14 * this.mode.damage;
+      this.stats.health -= HUNTER_HIT_DAMAGE * this.mode.damage;
     }
     this.hurt = Math.max(0, this.hurt - dt * 1.6);
     this.shake = Math.max(0, this.shake - dt * 1.8);
@@ -1642,8 +1661,9 @@ export class Sim {
     if (st.food <= 0) st.health -= 2.6 * dt;
     // the explorer has no danger and no hunger: low rest only slows the fish
     if (st.rest <= 0 && m.id !== 'explore') st.health -= 1.3 * dt;
-    // no healing while a cave is draining you: the drain must win
-    if (st.food > 35 && st.rest > 10 && st.health > 0 && st.health < 100 && !this.hideDrain) st.health += 1.2 * dt;
+    // no healing while a cave is draining you: the drain must win. Food heals
+    // most of the damage; time alone gives only a very slow trickle back.
+    if (st.health > 0 && st.health < 100 && !this.hideDrain && st.food > 0) st.health += HEALTH_TIME_REGEN * dt;
 
     st.food = clamp(st.food, 0, 100);
     st.rest = clamp(st.rest, 0, 100);
@@ -1656,11 +1676,15 @@ export class Sim {
     // ladder eases in as a short, clear swell in size
     if (m.id === 'growth') {
       const L = this.player.design.length;
+      // the food chain cools down: 10 s without food drops the multiplier to 0.5
+      this.run.comboT += dt;
+      if (this.run.comboT >= GROWTH_CHAIN_WINDOW) this.run.combo = GROWTH_CHAIN_BASE;
       const move = clamp(this.player.speed / Math.max(0.001, this.player.maxSpeed), 0, 1.4);
       if (move > 0.05) {
         // growth rate = current level x multiplier x movement x food
+        // food is the fuel: below GROWTH_FOOD_FLOOR motion adds no growth
         const level = this.run.stage + 1;
-        const foodK = 0.3 + 0.7 * (st.food / 100);
+        const foodK = clamp((st.food - GROWTH_FOOD_FLOOR) / (100 - GROWTH_FOOD_FLOOR), 0, 1);
         this.addGrowth(level * GROWTH_XP_RATE * move * foodK * dt);
       }
       const to = this.run.growTarget || 0;
@@ -1674,7 +1698,7 @@ export class Sim {
     // the HUD keeps showing the old best until this swim passes it
     this.run.beatBest = this.run.best > 0 && this.run.time > this.run.best;
     // short tips when a bar runs low, so the player knows what to do
-    if (m.food > 0 && st.food < 20) this.tip('food', 'Food is low · eat fish, plankton or leaves');
+    if (m.food > 0 && st.food < 20) this.tip('food', m.id === 'growth' ? 'Food is low · eat to keep growing' : 'Food is low · eat fish, plankton or leaves');
     if (st.rest < 30) this.tip('rest', this.touch ? 'Rest is low · slow down to get it back' : 'Rest is low · slow down or hold R to rest');
     if (st.health < 35) this.tip('hurt', this.life.hunters.length ? 'Health is low · eat to heal and hide from hunters' : 'Health is low · eat to heal');
     this.run.deepest = Math.max(this.run.deepest, this.player.depth);
@@ -1713,16 +1737,25 @@ export class Sim {
     if (m.id === 'growth') {
       // Growth mode: a meal pushes the evolution forward. A fish adds more
       // when it is close to your own size; a smaller hunter is a big meal.
+      // The meal also feeds the food chain: it starts at 1.0, and each meal
+      // within 10 s of the last adds 0.1.
+      const run = this.run;
+      if (run.combo >= GROWTH_CHAIN_START && run.comboT < GROWTH_CHAIN_WINDOW) {
+        run.combo = Math.round((run.combo + GROWTH_CHAIN_STEP) * 10) / 10;
+      } else {
+        run.combo = GROWTH_CHAIN_START;
+      }
+      run.comboT = 0;
       const len = fish && food.ref && food.ref.school ? food.ref.school.design.length : 0.4;
       if (hunter) {
         const hs = (food.ref && food.ref.size) || len;
-        this.addGrowth(0.5 + 0.6 * Math.min(1, hs / Math.max(0.05, this.player.design.length)));
+        this.addGrowth(0.2 + 0.25 * Math.min(1, hs / Math.max(0.05, this.player.design.length)));
       } else if (fish) {
         const rel = Math.min(1, len / Math.max(0.05, this.player.design.length));
-        this.addGrowth(0.25 + 0.5 * rel);
-      } else if (food.type === 'jelly') this.addGrowth(0.15);
-      else if (plant) this.addGrowth(0.08);
-      else this.addGrowth(0.05);
+        this.addGrowth(0.1 + 0.2 * rel);
+      } else if (food.type === 'jelly') this.addGrowth(0.06);
+      else if (plant) this.addGrowth(0.03);
+      else this.addGrowth(0.02);
     } else if (m.id === 'survival') {
       // Survival: every meal adds a little size, and fish add the most
       const len = fish && food.ref && food.ref.school ? food.ref.school.design.length : 0.4;
@@ -1730,12 +1763,13 @@ export class Sim {
     }
   }
 
-  /* Growth mode: the evolution ladder. Each rung needs one full point of
-     growth, fed by eating and by swimming. */
+  /* Growth mode: the evolution ladder. Each rung needs level x MULT points
+     of growth, fed by eating and by swimming. The food chain multiplier
+     (1.0, 1.1, 1.2..., or 0.5 with no food for 10 s) scales every point. */
   addGrowth(points) {
     const run = this.run;
     if (this.mode.id !== 'growth' || !run || run.stage >= SIZE_STEPS.length - 1) return;
-    run.growth = (run.growth || 0) + points;
+    run.growth = (run.growth || 0) + points * (run.combo || GROWTH_CHAIN_BASE);
     while (run.growth >= (run.need || 1) && run.stage < SIZE_STEPS.length - 1) {
       run.growth -= run.need || 1;
       run.stage++;

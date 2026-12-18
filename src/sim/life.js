@@ -4,7 +4,6 @@ import { floorAt } from './world.js';
 import { clampToPlace } from './habitats.js';
 
 const clamp = THREE.MathUtils.clamp;
-const FORWARD = new THREE.Vector3(1, 0, 0);
 const UP = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -12,11 +11,29 @@ const _axis = new THREE.Vector3();
 const _cur = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
-const _qRoll = new THREE.Quaternion();
-const _fwd = new THREE.Vector3();
 const _rv = new THREE.Vector3();
 const _ra = new THREE.Vector3();
+const _up2 = new THREE.Vector3();
+const _side2 = new THREE.Vector3();
+const _dir2 = new THREE.Vector3();
+const _m4 = new THREE.Matrix4();
 const rand = (a, b) => a + Math.random() * (b - a);
+
+// every food source spawns 20% fewer items than before
+const FOOD_AMOUNT = 0.8;
+
+/* face a direction and stay upright: yaw and pitch only, never roll */
+function uprightQuat(out, dir) {
+  _dir2.copy(dir);
+  if (_dir2.lengthSq() < 1e-8) _dir2.set(1, 0, 0);
+  else _dir2.normalize();
+  _up2.copy(UP).addScaledVector(_dir2, -UP.dot(_dir2));
+  if (_up2.lengthSq() < 1e-6) _up2.set(0, 0, 1);
+  _up2.normalize();
+  _side2.crossVectors(_dir2, _up2);
+  _m4.makeBasis(_dir2, _up2, _side2);
+  return out.setFromRotationMatrix(_m4);
+}
 
 /* ------------------------------------------------------------ food cycle */
 /* The sea is not always full. Small life blooms, dies off, and blooms again. */
@@ -120,20 +137,22 @@ export class Life {
 
   /* ------------------------------------------------------------- plankton */
   buildPlankton() {
-    const baseCount = (this.place.plankton ?? 1200) * 0.55;
+    const baseCount = (this.place.plankton ?? 1200) * 0.55 * FOOD_AMOUNT;
     let n = this.quality === 'low' ? Math.round(baseCount * 0.6) : Math.round(baseCount);
     if (this.foodBoost) n = Math.round(n * 1.35);
     const band = Math.max(3, Math.min(24, (this.place.depth ?? 30) * 0.8));
     const pos = new Float32Array(n * 3);
     const phase = new Float32Array(n);
     this.clusters = [];
-    for (let i = 0; i < 18; i++) {
-      const [x, z] = spotIn(this.place, 6);
-      this.clusters.push({ x, z, r: 5 + Math.random() * 8 });
+    // many small clouds spread across the whole place, not a few dense ones
+    const cloudR = clamp((this.place.planktonR ?? 100) * 0.09, 2.2, 12);
+    for (let i = 0; i < 24; i++) {
+      const [x, z] = spotIn(this.place, 4);
+      this.clusters.push({ x, z, r: cloudR * (0.8 + Math.random() * 0.9) });
     }
-    // a few clouds near the middle, so food is in sight from the start
-    for (const [cx, cz] of [[0, 8], [8, 16], [-10, 14]]) {
-      this.clusters.push({ x: cx, z: cz, r: 6 });
+    // two small clouds near the middle, so food is in sight from the start
+    for (const [cx, cz] of [[0, 10], [-12, 18]]) {
+      this.clusters.push({ x: cx, z: cz, r: cloudR * 0.5 });
     }
     for (let i = 0; i < n; i++) {
       const c = this.clusters[i % this.clusters.length];
@@ -202,7 +221,7 @@ export class Life {
   /* --------------------------------------------------------- plant debris */
   /* dead leaves and broken weed, drifting down. A fish can eat them. */
   buildDebris() {
-    const n = this.quality === 'low' ? 60 : 110;
+    const n = this.quality === 'low' ? 48 : Math.round(110 * FOOD_AMOUNT);
     const pos = new Float32Array(n * 3);
     // each leaf rots after a while, then a new one can grow somewhere else
     this.debrisTtl = new Float32Array(n);
@@ -239,14 +258,14 @@ export class Life {
     if (p.id === 'tank') {
       x = (Math.random() * 2 - 1) * 10;
       z = (Math.random() * 2 - 1) * 6;
-    } else if (Math.random() < 0.45) {
-      // keep a good share of the debris where a fish starts out
+    } else if (Math.random() < 0.25) {
+      // a smaller share of the debris floats where a fish starts out
       const a = Math.random() * 6.28;
-      const r = 4 + Math.random() * 26;
+      const r = 6 + Math.random() * 34;
       x = Math.cos(a) * r;
       z = Math.sin(a) * r;
     } else {
-      [x, z] = spotIn(p, 8);
+      [x, z] = spotIn(p, 4);
     }
     const s = wetSpot(p, x, z, 4);
     const base = floorAt(s.x, s.z);
@@ -296,6 +315,7 @@ export class Life {
     const pool = this.place.species && this.place.species.length ? this.place.species : SPECIES;
     let count = this.quality === 'low' ? 5 : (this.place.schools ?? (this.place.id === 'tank' ? 5 : 8));
     if (this.foodBoost) count += 2;
+    count = Math.max(2, Math.round(count * FOOD_AMOUNT));
     for (let i = 0; i < count; i++) {
       const look = pool[i % pool.length];
       const design = { ...look, finSize: 0.95, eyeSize: look.eyeSize ?? 1 };
@@ -312,12 +332,12 @@ export class Life {
           fish,
           pos: new THREE.Vector3(),
           vel: new THREE.Vector3(rand(-1, 1), 0, rand(-1, 1)),
-          off: new THREE.Vector3(rand(-1.6, 1.6), rand(-0.5, 0.7), rand(-1.6, 1.6)),
+          off: new THREE.Vector3(rand(-2.6, 2.6), rand(-0.8, 1.0), rand(-2.6, 2.6)),
           phase: Math.random() * 6.28,
           alive: true,
         });
       }
-      const [hx, hz] = spotIn(this.place, this.place.id === 'tank' ? 2 : 12);
+      const [hx, hz] = spotIn(this.place, this.place.id === 'tank' ? 2 : 6);
       const home = new THREE.Vector3(hx, 0, hz);
       // keep the shoal under the surface, also in the shallow places
       home.y = Math.max(floorAt(hx, hz) + 1.2, Math.min(floorAt(hx, hz) + rand(1.8, Math.min(7, (this.place.depth ?? 20) * 0.6)), -2.2));
@@ -328,7 +348,7 @@ export class Life {
         members,
         home,
         centre: home.clone(),
-        radius: this.place.id === 'tank' ? rand(2, 4) : rand(8, 15),
+        radius: this.place.id === 'tank' ? rand(2.5, 5) : rand(11, 20),
         speed: rand(0.8, 1.4),
         turn: rand(1.6, 2.6),
         t: Math.random() * 20,
@@ -378,7 +398,6 @@ export class Life {
         t: Math.random() * 10,
         alive: true,
         lungeT: 0,
-        roll: 0,
         slot: i,
         // Growth mode always starts with a mix: every other hunter is a runt
         ratio: this.mixHunters ? (i % 2 === 0 ? rand(0.6, 0.78) : rand(1.28, 1.5)) : 1.35,
@@ -773,7 +792,7 @@ export class Life {
       depthWrite: false,
     });
 
-    const count = this.place.jellies ?? 0;
+    const count = Math.round((this.place.jellies ?? 0) * FOOD_AMOUNT);
     for (let i = 0; i < count; i++) {
       const g = new THREE.Group();
       const bell = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), bellMat);
@@ -787,7 +806,7 @@ export class Life {
         tent.rotation.x = Math.sin(a) * 0.14;
         g.add(tent);
       }
-      const [x, z] = spotIn(this.place, 8);
+      const [x, z] = spotIn(this.place, 4);
       const base = floorAt(x, z) + rand(1.6, Math.min(10, (this.place.depth ?? 20) * 0.7));
       g.position.set(x, base, z);
       g.scale.setScalar(rand(0.7, 1.3));
@@ -956,14 +975,6 @@ export class Life {
         } else {
           cur.lerp(desired, 0.5).normalize();
         }
-        // the path turns: bank into the turn, like a fish leaning on its side
-        _fwd.copy(m.vel);
-        if (_fwd.lengthSq() > 1e-6) _fwd.normalize();
-        else _fwd.copy(cur);
-        const turnRate = Math.atan2(_fwd.z * cur.x - _fwd.x * cur.z, _fwd.x * cur.x + _fwd.z * cur.z) / Math.max(0.001, dt);
-        const bank = clamp(-turnRate * 0.2, -0.5, 0.5);
-        m.roll = (m.roll || 0) + (bank - (m.roll || 0)) * Math.min(1, dt * 5);
-
         const targetSpeed = speed * (0.85 + Math.min(1, s.fright) * 0.5);
         m.vel.copy(cur).multiplyScalar(targetSpeed);
         m.pos.addScaledVector(m.vel, dt);
@@ -975,10 +986,8 @@ export class Life {
           m.vel.y = Math.abs(m.vel.y) * 0.3 + 0.1;
         }
 
-        // face the way it swims, and bank into the turn
-        _q.setFromUnitVectors(FORWARD, cur);
-        _qRoll.setFromAxisAngle(FORWARD, m.roll || 0);
-        _q.multiply(_qRoll);
+        // face the way it swims and stay upright: no roll
+        uprightQuat(_q, cur);
         m.fish.quaternion.slerp(_q, 1 - Math.exp(-6 * dt));
         m.fish.position.copy(m.pos);
 
@@ -1104,7 +1113,6 @@ export class Life {
       const cur = _cur.copy(h.vel);
       if (cur.lengthSq() > 1e-6) cur.normalize();
       else cur.copy(_v);
-      _fwd.copy(cur);
       const ang = cur.angleTo(_v);
       const maxA = (h.state === 'lunge' ? 2.2 : 1.3) * dt;
       if (ang > maxA) {
@@ -1114,10 +1122,6 @@ export class Life {
       } else {
         cur.lerp(_v, 0.3).normalize();
       }
-      // bank into the turn, harder in a lunge
-      const turnRate = Math.atan2(_fwd.z * cur.x - _fwd.x * cur.z, _fwd.x * cur.x + _fwd.z * cur.z) / Math.max(0.001, dt);
-      const bank = clamp(-turnRate * 0.3, -0.6, 0.6) * (h.state === 'lunge' ? 1.15 : 1);
-      h.roll = (h.roll || 0) + (bank - (h.roll || 0)) * Math.min(1, dt * 4);
       h.vel.copy(cur).multiplyScalar(speed);
       h.pos.addScaledVector(h.vel, dt);
 
@@ -1130,9 +1134,7 @@ export class Life {
       if (this.world && this.world.resolve) this.world.resolve(h.pos, hr);
 
       h.fish.position.copy(h.pos);
-      _q.setFromUnitVectors(FORWARD, cur);
-      _qRoll.setFromAxisAngle(FORWARD, h.roll || 0);
-      _q.multiply(_qRoll);
+      uprightQuat(_q, cur);
       h.fish.quaternion.slerp(_q, 1 - Math.exp(-4 * dt));
       const u = h.fish.userData.bodyMat.userData.u;
       u.uPhase.value += (1.4 + speed * 1.6) * dt;

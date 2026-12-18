@@ -75,9 +75,9 @@ export const MODES = [
   {
     id: 'growth',
     name: 'Growth',
-    blurb: 'Start as a 5 cm fry and evolve. Eat and swim to grow, step by step, up to 34 m. Hunters grow with you.',
+    blurb: 'Start as a 5 cm fry and evolve. Growth is slow alone. One meal sets a x1.0 growth rate, each meal within 10 s adds 0.1, and a 10 s gap drops it to x0.5. Hunters grow with you.',
     tag: 'Goal · evolve 5 cm → 34 m',
-    food: 0.7,
+    food: 0.8,
     rest: 0.4,
     damage: 0.5,
     goal: (s) => {
