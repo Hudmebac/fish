@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.freebuff/
+.cloud-attachments/
+shots-game/
+shots-sim/
+/*.png

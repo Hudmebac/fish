@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>Abyss — a living sea</title>
+<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="start" class="layer">
+  <div class="menu">
+    <header class="menu-head">
+      <div class="brand">
+        <p class="mark">ABYSS</p>
+        <p class="tag">A living sea</p>
+      </div>
+      <nav class="tabs" id="tabs">
+        <button data-tab="mode" class="on">Mode</button>
+        <button data-tab="place">Place</button>
+        <button data-tab="fish">Fish</button>
+        <button data-tab="settings">Settings</button>
+      </nav>
+    </header>
+
+    <div class="menu-body">
+      <section class="page on" data-page="mode">
+        <h1>Choose a rule</h1>
+        <p class="page-note">The rule says what you must do. It also says what can hurt you.</p>
+        <div class="cards" id="modeCards"></div>
+      </section>
+
+      <section class="page" data-page="place">
+        <h1>Choose a place</h1>
+        <p class="page-note">Each place has its own water, light, food and fish.</p>
+        <div class="cards" id="placeCards"></div>
+      </section>
+
+      <section class="page" data-page="fish">
+        <h1>Choose your fish</h1>
+        <p class="page-note">Move the mouse to turn the fish. Pick a kind, then shape it.</p>
+
+        <p class="label">Kind</p>
+        <div class="row" id="presets"></div>
+
+        <label class="slider"><span>Size</span><input id="size" type="range" min="45" max="190" step="1" value="100" /><b id="sizeVal">1.0 m</b></label>
+
+        <p class="label">Tail</p>
+        <div class="row" id="tails"></div>
+
+        <p class="label">Back colour</p>
+        <div class="row sw" id="backs"></div>
+
+        <p class="label">Fin colour</p>
+        <div class="row sw" id="accents"></div>
+      </section>
+
+      <section class="page" data-page="settings">
+        <h1>Settings</h1>
+
+        <label class="set"><span>Sea music</span><input id="musicVol" type="range" min="0" max="100" step="1" value="60" /><b id="musicVal">60</b></label>
+        <label class="set"><span>Water sounds</span><input id="sfxVol" type="range" min="0" max="100" step="1" value="80" /><b id="sfxVal">80</b></label>
+
+        <div class="set-row">
+          <span>Sound</span>
+          <button id="soundMenu" class="mini on">On</button>
+        </div>
+
+        <div class="set-row">
+          <span>Graphics</span>
+          <button class="mini" data-quality="high">High</button>
+          <button class="mini" data-quality="low">Light</button>
+        </div>
+        <p class="page-note">Light draws less. It is faster on a small computer. The change applies on the next swim.</p>
+
+        <p class="label">Keys</p>
+        <p class="keys">Mouse steers · W glide · Shift burst · Space up · C down · R rest · F light pulse · V deep sight · M sound</p>
+
+        <p class="label">Radar</p>
+        <p class="page-note">Green is food. Red is a hunter. Blue is a cave. The fish is the white dot, and the top of the dial is in front of you. A buried chest shows as a gold dot for a moment after a light pulse reaches it.</p>
+
+        <p class="label">Gold</p>
+        <p class="page-note">Chests lie under the sand. Swim low and look for gold dust in the sand you lift. Press F to send a light pulse: the glints stay bright, and the chest marks itself on the radar for a moment.</p>
+
+        <p class="label">Credit</p>
+        <p class="page-note">All music and all sounds are made in this browser. No audio file is used.</p>
+      </section>
+    </div>
+
+    <footer class="menu-foot">
+      <p class="picks" id="picks"></p>
+      <div class="foot-actions">
+        <button id="random" class="ghost">Random fish</button>
+        <button id="swim" class="primary big">Swim in</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<div id="loading" class="layer hidden">
+  <div class="load">
+    <span class="bar"><i id="barFill"></i></span>
+    <p id="loadText">Building the reef…</p>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="goal"><b id="goalMode">Explorer</b><span id="goalText">Swim and look around</span></div>
+
+  <div id="growMeter" class="hidden" aria-hidden="true">
+    <span class="gm-size" id="gmFrom">5 cm</span>
+    <span class="gm-bar"><em>[</em><span class="gm-track"><i id="gmFill"></i><b id="gmMark">|</b></span><em>]</em></span>
+    <span class="gm-size gm-to" id="gmTo">10 cm</span>
+  </div>
+
+  <div id="stats">
+    <div class="stat"><label>Health</label><span class="track"><i id="barHealth" class="health"></i></span></div>
+    <div class="stat"><label>Food</label><span class="track"><i id="barFood" class="food"></i></span></div>
+    <div class="stat"><label>Rest</label><span class="track"><i id="barRest" class="rest"></i></span></div>
+  </div>
+
+  <div id="depth">
+    <div class="gauge">
+      <span class="gauge-top">0</span>
+      <span class="gauge-col"><i id="gaugeFill"></i><b id="gaugeMark"></b></span>
+      <span class="gauge-bot" id="gaugeBot">75</span>
+    </div>
+    <div class="depth-text">
+      <b id="depthM">0 m</b>
+      <span id="depthZone">lagoon</span>
+      <em id="depthLoot">◇ 0</em>
+    </div>
+  </div>
+
+  <canvas id="radar" width="220" height="220"></canvas>
+
+  <div id="aim">
+    <svg viewBox="0 0 40 22" width="40" height="22" aria-hidden="true">
+      <path d="M4 9.5 Q20 1.5 36 9.5" />
+      <path d="M4 13 Q20 20.5 36 13" />
+    </svg>
+  </div>
+
+  <div id="hide" class="hidden"></div>
+  <div id="hint">Mouse steers · W glide · Shift burst · Space up · C down · R rest</div>
+  <div id="ctrl">
+    <button id="pulseBtn" title="Send a light pulse (F)">Pulse</button>
+    <button id="sound" title="Turn the sea music on or off">Sound on</button>
+    <button id="menu">Menu</button>
+  </div>
+</div>
+
+<div id="end" class="layer hidden">
+  <div class="card small">
+    <p class="kicker" id="endKicker">THE SWIM ENDS</p>
+    <h2 id="endTitle">Your swim is over</h2>
+    <p class="sub" id="endSub"></p>
+    <div id="endStats" class="statlist"></div>
+    <div class="actions">
+      <button id="again" class="primary">Swim again</button>
+      <button id="change" class="ghost">Change mode</button>
+    </div>
+  </div>
+</div>
+
+<div id="fade"></div>
+
+<div id="bass" class="layer hidden">
+  <div class="bass-card">
+    <div class="bass-frame">
+      <div class="bass-photo">
+        <img class="bass-img" src="/src/assets/bass-plaque.webp" alt="Singing bass plaque" />
+        <img class="bass-jaw" src="/src/assets/bass-jaw.webp" alt="" aria-hidden="true" />
+        <span class="bass-plate">BETTER LUCK</span>
+      </div>
+    </div>
+
+    <p class="bass-big">You died</p>
+    <p class="bass-small">Better luck next time.</p>
+    <p class="bass-where" id="bassSub"></p>
+    <div id="bassStats" class="statlist"></div>
+    <div class="actions">
+      <button id="bassAgain" class="primary">Swim again</button>
+      <button id="bassMenu" class="ghost">Change mode</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
