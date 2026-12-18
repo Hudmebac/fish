@@ -348,6 +348,11 @@ export class Sim {
       gmTo: document.getElementById('gmTo'),
       gmFill: document.getElementById('gmFill'),
       gmMark: document.getElementById('gmMark'),
+      growCombo: document.getElementById('growCombo'),
+      gcMult: document.getElementById('gcMult'),
+      gcLeft: document.getElementById('gcLeft'),
+      gcFill: document.getElementById('gcFill'),
+      gcStep: document.getElementById('gcStep'),
       barHealth: document.getElementById('barHealth'),
       barFood: document.getElementById('barFood'),
       barRest: document.getElementById('barRest'),
@@ -1740,12 +1745,14 @@ export class Sim {
       // The meal also feeds the food chain: it starts at 1.0, and each meal
       // within 10 s of the last adds 0.1.
       const run = this.run;
+      const prevCombo = run.combo;
       if (run.combo >= GROWTH_CHAIN_START && run.comboT < GROWTH_CHAIN_WINDOW) {
         run.combo = Math.round((run.combo + GROWTH_CHAIN_STEP) * 10) / 10;
       } else {
         run.combo = GROWTH_CHAIN_START;
       }
       run.comboT = 0;
+      this.popCombo(run.combo - prevCombo);
       const len = fish && food.ref && food.ref.school ? food.ref.school.design.length : 0.4;
       if (hunter) {
         const hs = (food.ref && food.ref.size) || len;
@@ -1761,6 +1768,18 @@ export class Sim {
       const len = fish && food.ref && food.ref.school ? food.ref.school.design.length : 0.4;
       this.growFish(fish ? len * 0.09 : food.type === 'jelly' ? 0.004 : 0.002, 2.5);
     }
+  }
+
+  /* a meal that raises the multiplier pops it on the HUD: the number jumps,
+     the chip flashes gold and the gain (+0.1, or +0.5 from the base 0.5)
+     floats up for a moment */
+  popCombo(gain) {
+    const c = this.ui && this.ui.growCombo;
+    if (!c || this.mode.id !== 'growth' || !(gain > 0.0001)) return;
+    this.ui.gcStep.textContent = `+${gain.toFixed(1)}`;
+    c.classList.remove('bump');
+    void c.offsetWidth;
+    c.classList.add('bump');
   }
 
   /* Growth mode: the evolution ladder. Each rung needs level x MULT points
@@ -2082,6 +2101,23 @@ export class Sim {
         this.ui.gmTo.textContent = top ? '' : fmtSize(SIZE_STEPS[st + 1]);
         this.ui.gmFill.style.width = `${pct.toFixed(1)}%`;
         this.ui.gmMark.style.left = `${pct.toFixed(1)}%`;
+      }
+    }
+
+    // Growth mode shows the meal multiplier and the time left before it
+    // drops: 1.0, 1.1, 1.2... with food, 0.5 after 10 s without food
+    if (this.ui.growCombo) {
+      const grow = this.mode.id === 'growth';
+      this.ui.growCombo.classList.toggle('hidden', !grow);
+      if (grow) {
+        const combo = this.run.combo || GROWTH_CHAIN_BASE;
+        const active = combo >= GROWTH_CHAIN_START && this.run.comboT < GROWTH_CHAIN_WINDOW;
+        const left = active ? Math.max(0, GROWTH_CHAIN_WINDOW - this.run.comboT) : 0;
+        this.ui.gcMult.textContent = `×${combo.toFixed(1)}`;
+        this.ui.gcLeft.textContent = active ? `${left.toFixed(1)} s` : 'eat to start';
+        this.ui.gcFill.style.width = `${((active ? left : 0) / GROWTH_CHAIN_WINDOW * 100).toFixed(1)}%`;
+        this.ui.growCombo.classList.toggle('active', active);
+        this.ui.growCombo.classList.toggle('low', active && left <= 3);
       }
     }
   }

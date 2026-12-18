@@ -22,11 +22,21 @@ const rand = (a, b) => a + Math.random() * (b - a);
 // every food source spawns 20% fewer items than before
 const FOOD_AMOUNT = 0.8;
 
-/* face a direction and stay upright: yaw and pitch only, never roll */
+/* face a direction and stay upright: yaw and pitch only, never roll.
+   The pitch is capped so a steep climb or dive cannot make the up vector
+   vanish and spin the fish upside down. */
+const MAX_PITCH_Y = 0.8; // about 53 degrees up or down
 function uprightQuat(out, dir) {
   _dir2.copy(dir);
   if (_dir2.lengthSq() < 1e-8) _dir2.set(1, 0, 0);
   else _dir2.normalize();
+  if (Math.abs(_dir2.y) > MAX_PITCH_Y) {
+    const flat = Math.hypot(_dir2.x, _dir2.z);
+    const k = Math.sqrt(1 - MAX_PITCH_Y * MAX_PITCH_Y) / Math.max(1e-6, flat);
+    _dir2.x *= k;
+    _dir2.z *= k;
+    _dir2.y = Math.sign(_dir2.y) * MAX_PITCH_Y;
+  }
   _up2.copy(UP).addScaledVector(_dir2, -UP.dot(_dir2));
   if (_up2.lengthSq() < 1e-6) _up2.set(0, 0, 1);
   _up2.normalize();
