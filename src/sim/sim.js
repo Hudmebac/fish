@@ -13,7 +13,7 @@ import { Player } from './player.js';
 import { SeaMusic } from './music.js';
 import { Sfx } from './sfx.js';
 import { Treasure } from './treasure.js';
-import { MODES, PLACES, SIZE_STEPS, fmtSize, modeById, placeById, zoneAt, clampToPlace } from './habitats.js';
+import { MODES, PLACES, SIZE_STEPS, fmtSize, modeById, placeById, zoneAt, clampToPlace, predatorRoundInfo } from './habitats.js';
 
 const clamp = THREE.MathUtils.clamp;
 const wrap = (a) => (((a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
@@ -190,9 +190,13 @@ export class Sim {
     this.placeId = 'lagoon';
     this.mode = MODES[0];
     this.place = PLACES[0];
+    // Predator rounds: 1 is the first swim, each win brings the next round
+    this.predatorRound = 1;
+    this.predInfo = null;
+    this.awaitingNextRound = false;
     this.startLength = this.design.length;
     this.stats = { health: 100, food: 100, rest: 100 };
-    this.run = { time: 0, eaten: 0, goalSize: 3, goalEat: 16, clock: '0:00', deepest: 0, placesSeen: 1, treasure: 0, best: 0, beatBest: false };
+    this.run = { time: 0, eaten: 0, round: 1, goalSize: 3, goalEat: 20, clock: '0:00', deepest: 0, placesSeen: 1, treasure: 0, best: 0, beatBest: false };
     this.seen = new Set();
 
     this.aimYaw = Math.PI;
@@ -406,7 +410,11 @@ export class Sim {
     });
 
     document.getElementById('menu').addEventListener('click', () => this.toMenu());
-    document.getElementById('again').addEventListener('click', () => this.restart());
+    const againBtn = document.getElementById('again');
+    againBtn.addEventListener('click', () => {
+      if (this.awaitingNextRound) this.nextRound();
+      else this.restart();
+    });
     document.getElementById('change').addEventListener('click', () => this.toMenu());
     document.getElementById('bassAgain').addEventListener('click', () => this.restart());
     document.getElementById('bassMenu').addEventListener('click', () => this.toMenu());
@@ -741,6 +749,10 @@ export class Sim {
     this.music.setQuiet(false);
     this.music.menuStart();
     this.stopSing();
+    this.predatorRound = 1;
+    this.awaitingNextRound = false;
+    const againBtn = document.getElementById('again');
+    if (againBtn) againBtn.textContent = 'Swim again';
     this.state = 'design';
     this.keys.clear();
     this.ui.bass.classList.add('hidden');
@@ -752,9 +764,13 @@ export class Sim {
     this.applyDesign({ ...(this.baseDesign || this.design) });
   }
 
-  restart() {
+  restart(keepRound = false) {
     if (document.pointerLockElement) document.exitPointerLock();
     this.stopSing();
+    if (!keepRound) this.predatorRound = 1;
+    this.awaitingNextRound = false;
+    const againBtn = document.getElementById('again');
+    if (againBtn) againBtn.textContent = 'Swim again';
     this.ui.bass.classList.add('hidden');
     this.ui.fade.style.opacity = '0';
     this.ui.end.classList.add('hidden');
@@ -762,6 +778,14 @@ export class Sim {
     this.state = 'loading';
     this.teardown();
     this.start();
+  }
+
+  /* Predator: after a cleared round, build the next one with new fish,
+     new moves and a little more danger */
+  nextRound() {
+    if (this.mode.id !== 'predator' || !this.awaitingNextRound) return;
+    this.predatorRound += 1;
+    this.restart(true);
   }
 
   setProgress(p, text) {
@@ -784,21 +808,25 @@ export class Sim {
 
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.08, 460);
     this.world = new World(this.scene, this.renderer, this.quality, place);
-    // only Growth and Survival have hunters; Explorer is safe, Predator is the hunter
-    const danger = mode.id === 'growth' || mode.id === 'survival';
+    // Growth and Survival have hunters; Explorer is safe. In Predator the
+    // first round is safe, then big hunters join in every later round.
+    const pred = mode.id === 'predator' ? predatorRoundInfo(this.predatorRound) : null;
+    this.predInfo = pred;
     const survival = mode.id === 'survival';
     const growth = mode.id === 'growth';
+    const danger = growth || survival || (!!pred && pred.hunters > 0);
     const baseHunters = place.maxHunters ?? (survival ? 5 : 3);
     // Growth mode brings in two more hunters, since the smallest ones are food
     const growthHunters = growth && place.hunters && place.hunters.length ? Math.min(8, baseHunters + 2) : baseHunters;
     this.life = new Life(this.scene, this.quality, this.world, place, {
       hunters: danger,
       // each place sets how many hunters it holds (lagoon keeps it small)
-      maxHunters: growthHunters,
+      maxHunters: pred ? pred.hunters : growthHunters,
       // Growth: runts can be eaten, and big hunters stay a danger
       mixHunters: growth,
       eatHunters: growth,
       food: survival || growth,
+      predator: pred,
     });
     this.player = new Player(this.scene, { ...this.design, length: this.startLength }, place);
     this.design.length = this.player.design.length;
@@ -819,11 +847,15 @@ export class Sim {
     this.ui.end.classList.add('hidden');
     this.ui.goalMode.textContent = this.mode.name;
     this.stats = { health: 100, food: 100, rest: 100 };
+    const pred = this.mode.id === 'predator' ? predatorRoundInfo(this.predatorRound) : null;
     this.run = {
       time: 0,
       eaten: 0,
+      round: this.predatorRound,
+      info: pred,
+      nextRound: null,
       goalSize: this.startLength * 3,
-      goalEat: 16,
+      goalEat: pred ? pred.goal : 20,
       clock: '0:00',
       deepest: 0,
       placesSeen: 1,
@@ -871,6 +903,10 @@ export class Sim {
     this.showHint(this.touch
       ? 'Hold to swim · drag to steer · Pulse lights the gold'
       : 'Mouse steers · W glide · F pulse · low over the sand finds gold', 9000);
+    if (pred) {
+      const hunt = pred.hunters ? ` · ${pred.hunters} big hunter${pred.hunters === 1 ? '' : 's'}` : '';
+      this.showHint(`Round ${pred.round} · ${pred.goal} fish · ${pred.styleName} · ${pred.mobilityName}${hunt}`, 7500, 1);
+    }
     this.updateHud(true);
   }
 
@@ -1491,7 +1527,7 @@ export class Sim {
       this.sfx.hurt();
       this.player.pos.addScaledVector(this.life.hitDir, 0.5);
       this.burst(this.player.pos, 14, 0.9);
-      this.stats.health -= HUNTER_HIT_DAMAGE * this.mode.damage;
+      this.stats.health -= HUNTER_HIT_DAMAGE * this.hitDamageFactor();
     }
     this.hurt = Math.max(0, this.hurt - dt * 1.6);
     this.shake = Math.max(0, this.shake - dt * 1.8);
@@ -1647,6 +1683,14 @@ export class Sim {
       this.camera.fov += (fov - this.camera.fov) * damp(3.5, dt);
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  /* a predator bite is scaled by the mode and, in Predator rounds, by the
+     round number, so each round bites a little harder */
+  hitDamageFactor() {
+    const base = this.mode.damage || 0;
+    if (this.mode.id === 'predator' && this.predInfo) return base * this.predInfo.hunterDamage;
+    return base;
   }
 
   /* ---------------------------------------------------------- rules of the run */
@@ -2019,10 +2063,15 @@ export class Sim {
       ['Deepest', `${Math.round(this.run.deepest)} m`],
     ];
     rows.push(['Treasure', String(this.run.treasure || 0)]);
-    if (m.id === 'predator') rows.push(['Goal', `${this.run.eaten} / ${this.run.goalEat}`]);
+    if (m.id === 'predator') {
+      rows.push(['Round', String(this.run.round || this.predatorRound)]);
+      rows.push(['Goal', `${this.run.eaten} / ${this.run.goalEat}`]);
+      const next = this.run.nextRound;
+      if (next) rows.push(['Next round', `${next.goal} fish · ${next.styleName} · ${next.mobilityName}${next.hunters ? ` · ${next.hunters} hunters` : ''}`]);
+    }
     if (m.id === 'growth') rows.push(['Goal', `Evolve to ${fmtSize(SIZE_STEPS[SIZE_STEPS.length - 1])}`]);
     const best = Number(this.bests[m.id]) || 0;
-    if (best && (m.id === 'survival' || m.id === 'growth' || m.id === 'predator')) {
+    if (best && (m.id === 'survival' || m.id === 'growth' || (m.id === 'predator' && this.predatorRound === 1))) {
       rows.push([m.id === 'survival' ? 'Best' : 'Best time', clockText(best) + (this.newBest ? ' · new' : '')]);
     }
     return rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
@@ -2034,13 +2083,23 @@ export class Sim {
     if (win) this.sfx.win();
     this.clearPulse();
     this.state = 'over';
-    this.newBest = this.recordRun(win);
+    const m = this.mode;
+    const predWin = win && m.id === 'predator';
+    // Predator: each cleared round opens the next one. The timer record only
+    // counts for round 1, so a later round never replaces the first clear.
+    if (predWin) this.run.nextRound = predatorRoundInfo(this.predatorRound + 1);
+    const recordWin = win && !(m.id === 'predator' && this.predatorRound > 1);
+    this.newBest = this.recordRun(recordWin);
     if (document.pointerLockElement) document.exitPointerLock();
     this.keys.clear();
-    const m = this.mode;
-    this.ui.endKicker.textContent = win ? 'YOU MADE IT' : 'THE SWIM ENDS';
-    this.ui.endTitle.textContent = win ? `${m.name} complete` : 'Your swim is over';
-    this.ui.endSub.textContent = `${this.place.name} · ${m.name}`;
+    this.awaitingNextRound = predWin;
+    const againBtn = document.getElementById('again');
+    if (againBtn) againBtn.textContent = predWin ? 'Next round' : 'Swim again';
+    this.ui.endKicker.textContent = predWin ? 'ROUND COMPLETE' : win ? 'YOU MADE IT' : 'THE SWIM ENDS';
+    this.ui.endTitle.textContent = predWin ? `Round ${this.predatorRound} cleared` : win ? `${m.name} complete` : 'Your swim is over';
+    this.ui.endSub.textContent = predWin
+      ? `${this.place.name} · Predator · Round ${this.predatorRound}`
+      : `${this.place.name} · ${m.name}`;
     this.ui.endStats.innerHTML = this.statsHtml();
     this.ui.hud.classList.add('hidden');
     this.ui.end.classList.remove('hidden');

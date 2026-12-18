@@ -100,16 +100,81 @@ export const MODES = [
   {
     id: 'predator',
     name: 'Predator',
-    blurb: 'You are the hunter. Every small fish is food.',
-    tag: 'Goal · eat 16 fish',
+    blurb: 'You are the hunter. Eat fish to clear a round. Each round brings new fish, new moves and bigger hunters.',
+    tag: 'Goal · eat 20 fish · endless rounds',
     food: 1.1,
     rest: 0.5,
     damage: 0.8,
-    goal: (s) => `Eat ${s.eaten} of ${s.goalEat}`,
+    goal: (s) => `Round ${s.round || 1} · Eat ${s.eaten} of ${s.goalEat}`,
   },
 ];
 
 export const modeById = (id) => MODES.find((m) => m.id === id) || MODES[0];
+
+/* Predator rounds never stop. Each round has its own fish style and way of
+   moving, and is a little harder than the last: a longer goal, more and
+   bigger hunters, faster hunters and harder bites. */
+export const PREDATOR_STYLES = [
+  { name: 'Reef shoals' },
+  {
+    name: 'Neon darts',
+    backs: ['#ff4fa3', '#2ee6ff', '#9dff4f', '#ffd23f'], bellies: ['#fff0f8', '#e8ffff', '#f4ffd8'],
+    accents: ['#4a0a3a', '#063a4a', '#1a3a08'], tail: [3, 4], pattern: 1,
+    finSize: 1.3, lengthMul: 0.9, girthMul: 1.05, glow: 0.45,
+  },
+  {
+    name: 'Shadow pack',
+    backs: ['#1c2634', '#2a2f3c', '#24202e'], bellies: ['#8fb8c8', '#a8bcb4', '#9aa8c8'],
+    accents: ['#05080e'], tail: [2], pattern: 2,
+    finSize: 1.25, lengthMul: 1.15, girthMul: 0.82, glow: 0.06,
+  },
+  {
+    name: 'Tiger stripes',
+    backs: ['#f0a020', '#e0741e', '#e8c838'], bellies: ['#fff4d0', '#ffe8d8', '#fff8c0'],
+    accents: ['#2a1408'], tail: [1, 4], pattern: 3,
+    finSize: 1.1, lengthMul: 0.95, girthMul: 1.15, glow: 0.2,
+  },
+  {
+    name: 'Spotted giants',
+    backs: ['#3c9a78', '#4a7ec8', '#8a62b8'], bellies: ['#d8f4e4', '#dcecff', '#f0e4ff'],
+    accents: ['#102a22', '#0a1e40', '#2a1040'], tail: [4], pattern: 4, body: 1,
+    finSize: 1.4, lengthMul: 1.2, girthMul: 1.25, glow: 0.3,
+  },
+  {
+    name: 'Ghost school',
+    backs: ['#c4e6f0', '#d4d8f0', '#e6e0ce'], bellies: ['#ffffff', '#f4fbff'],
+    accents: ['#7aa8c4', '#9a8cc0'], tail: [4, 2], pattern: 0,
+    finSize: 1.5, lengthMul: 1.05, girthMul: 1, glow: 0.8,
+  },
+];
+
+export const PREDATOR_MOBILITY = [
+  { id: 'cruise', name: 'cruisers' },
+  { id: 'dart', name: 'darters' },
+  { id: 'weave', name: 'weavers' },
+  { id: 'glide', name: 'gliders' },
+  { id: 'hover', name: 'hoverers' },
+];
+
+export function predatorRoundInfo(round) {
+  const n = Math.max(1, Math.floor(Number(round) || 1));
+  const si = (n - 1) % PREDATOR_STYLES.length;
+  const mi = (n - 1) % PREDATOR_MOBILITY.length;
+  const grow = Math.max(0, n - 2);
+  return {
+    round: n,
+    goal: 20 + 2 * (n - 1),
+    hunters: n <= 1 ? 0 : Math.min(7, n),
+    hunterRatio: Math.min(2.1, 1.45 + 0.08 * grow),
+    hunterSpeed: Math.min(1.65, 1 + 0.07 * grow),
+    hunterDamage: Math.min(1.9, 1 + 0.1 * grow),
+    styleId: si,
+    style: PREDATOR_STYLES[si],
+    styleName: PREDATOR_STYLES[si].name,
+    mobility: PREDATOR_MOBILITY[mi].id,
+    mobilityName: PREDATOR_MOBILITY[mi].name,
+  };
+}
 
 /* ---------------------------------------------------------------- species */
 const sp = (o) => ({ finSize: 1, eyeSize: 1, girth: 0.9, body: 0, tail: 0, pattern: 0, glow: 0.2, eyeColor: 0, ...o });

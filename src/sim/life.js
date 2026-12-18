@@ -120,6 +120,11 @@ export class Life {
     // and an eaten hunter comes back later so the pack stays strong
     this.mixHunters = !!opts.mixHunters;
     this.eatHunters = !!opts.eatHunters;
+    // Predator rounds: each round has its own prey style and mobility, and
+    // bigger, faster hunters as the round number goes up
+    this.predator = opts.predator || null;
+    this.hunterSpeed = this.predator ? this.predator.hunterSpeed : 1;
+    this.maxChasers = this.predator ? Math.min(4, 1 + Math.ceil(this.predator.round / 2)) : 2;
     // while calm, hunters stop hunting and swim away
     this.calm = 0;
     this.schools = [];
@@ -326,9 +331,28 @@ export class Life {
     let count = this.quality === 'low' ? 5 : (this.place.schools ?? (this.place.id === 'tank' ? 5 : 8));
     if (this.foodBoost) count += 2;
     count = Math.max(2, Math.round(count * FOOD_AMOUNT));
+    const style = this.predator ? this.predator.style : null;
+    const mob = this.predator ? this.predator.mobility : 'cruise';
     for (let i = 0; i < count; i++) {
       const look = pool[i % pool.length];
       const design = { ...look, finSize: 0.95, eyeSize: look.eyeSize ?? 1 };
+      // Predator rounds after the first restyle every school: new colours,
+      // fins, tails, patterns and body shapes, so each round looks new
+      if (style && this.predator.styleId > 0) {
+        const rd = this.predator.round || 1;
+        const pick = (arr) => arr[(i + rd) % arr.length];
+        design.back = pick(style.backs);
+        design.belly = pick(style.bellies);
+        design.accent = pick(style.accents);
+        if (style.tail) design.tail = style.tail[(i + rd) % style.tail.length];
+        if (style.pattern !== undefined) design.pattern = style.pattern;
+        if (style.body !== undefined) design.body = style.body;
+        if (style.finSize) design.finSize = style.finSize * (0.92 + ((i * 3 + rd) % 4) * 0.04);
+        const sizeK = 0.9 + ((i * 7 + rd) % 5) * 0.06;
+        design.length = Math.min(1.45, look.length * (style.lengthMul || 1) * sizeK);
+        if (style.girthMul) design.girth = (look.girth ?? 0.9) * style.girthMul;
+        if (style.glow !== undefined) design.glow = style.glow;
+      }
       const n = 5 + Math.floor(Math.random() * 4);
       const group = new THREE.Group();
       this.scene.add(group);
@@ -364,29 +388,36 @@ export class Life {
         t: Math.random() * 20,
         fright: 0,
         yawDir: Math.random() * 6.28,
+        mobility: mob,
+        mobPh: Math.random() * 6.28,
       });
     }
   }
 
   /* ------------------------------------------------------------- hunters */
   buildHunters() {
-    // a place that lists no hunters has none: the pond and the tank stay quiet
-    const looks = Array.isArray(this.place.hunters) ? this.place.hunters : HUNTERS;
+    // a place that lists no hunters has none: the pond and the tank stay quiet.
+    // In later Predator rounds big hunters come in, also to quiet places.
+    const pred = this.predator;
+    let looks = Array.isArray(this.place.hunters) ? this.place.hunters : HUNTERS;
+    if (pred && !looks.length) looks = HUNTERS;
     if (!this.huntersOn || !looks.length) return;
     const n = Math.max(0, Math.min(this.maxHunters, 8));
     if (!n) return;
+    const baseMul = pred ? Math.min(1.85, 1 + 0.09 * Math.max(0, pred.round - 2)) : 1;
     // the swim starts here (same spot as Player.reset), so the pack starts a
     // short swim away and not a hundred metres off
     const sz = this.place.id === 'river' ? 42 : this.place.id === 'tank' ? 2 : 22;
     const sy = this.place.id === 'tank' ? -2.4 : floorAt(0, sz) * 0.55;
     for (let i = 0; i < n; i++) {
-      const look = looks[i % looks.length];
+      const look = looks[(i + (pred ? pred.round : 0)) % looks.length];
+      const lookLen = look.length * baseMul;
       const fish = createFish({ ...look, finSize: 1.05, eyeSize: look.eyeSize ?? 1 }, { detailed: true, outline: true });
       const ink = fish.userData.outlineMat;
       fish.traverse((o) => {
         if (o.isMesh) o.castShadow = o.material !== ink;
       });
-      fish.scale.setScalar(look.length / 2);
+      fish.scale.setScalar(lookLen / 2);
       this.scene.add(fish);
       const a = (i / n) * 6.28 + rand(-0.5, 0.5);
       const r = rand(20, 34);
@@ -401,8 +432,8 @@ export class Life {
         pos,
         vel: new THREE.Vector3(rand(-1, 1), 0, rand(-1, 1)),
         home: new THREE.Vector3(pos.x, pos.y, pos.z),
-        size: look.length,
-        baseSize: look.length,
+        size: lookLen,
+        baseSize: lookLen,
         state: 'patrol',
         cool: rand(1, 4),
         t: Math.random() * 10,
@@ -410,7 +441,7 @@ export class Life {
         lungeT: 0,
         slot: i,
         // Growth mode always starts with a mix: every other hunter is a runt
-        ratio: this.mixHunters ? (i % 2 === 0 ? rand(0.6, 0.78) : rand(1.28, 1.5)) : 1.35,
+        ratio: this.mixHunters ? (i % 2 === 0 ? rand(0.6, 0.78) : rand(1.28, 1.5)) : pred ? pred.hunterRatio : 1.35,
         respawn: rand(9, 16),
         deadT: 0,
       });
@@ -884,11 +915,29 @@ export class Life {
         }
       }
 
-      // the school moves around its home rock, slowly, like a shoal on a reef
-      const a = s.t * 0.09 * s.speed;
-      const goalX = s.home.x + Math.cos(a) * s.radius * 0.55;
-      const goalZ = s.home.z + Math.sin(a * 1.13) * s.radius * 0.55;
-      const goalY = s.home.y + Math.sin(s.t * 0.22) * 1.4;
+      // how this school moves: steady cruisers, quick darters, weavers that
+      // rise and fall, wide slow gliders, or hoverers that hug the floor
+      const mob = s.mobility || 'cruise';
+      const burst = mob === 'dart' ? Math.pow(Math.max(0, Math.sin(s.t * 1.7 + (s.mobPh || 0))), 2) : 0;
+      let rate = 0.09 * s.speed;
+      let rad = s.radius * 0.55;
+      let ampY = 1.4;
+      let cyc = 0.22;
+      if (mob === 'dart') rate *= 0.3 + 3.4 * burst;
+      else if (mob === 'glide') { rate *= 0.5; rad *= 1.3; ampY = 0.6; cyc = 0.12; }
+      else if (mob === 'weave') { rate *= 1.25; rad *= 0.8; ampY = 3.4; cyc = 0.62; }
+      else if (mob === 'hover') { rate *= 0.6; rad *= 0.55; ampY = 0.45; cyc = 0.45; }
+      s.mobA = (s.mobA ?? s.t * 0.09 * s.speed) + dt * rate;
+      const a = s.mobA;
+      let goalX = s.home.x + Math.cos(a) * rad;
+      let goalZ = s.home.z + Math.sin(a * 1.13) * rad;
+      let goalY = s.home.y + Math.sin(s.t * cyc) * ampY;
+      if (mob === 'weave') {
+        goalX += Math.cos(a * 2.7) * rad * 0.35;
+        goalZ += Math.sin(a * 3.3) * rad * 0.35;
+      } else if (mob === 'hover') {
+        goalY = floorAt(goalX, goalZ) + 1.5 + Math.sin(s.t * 0.7 + (s.mobPh || 0)) * 0.45;
+      }
 
       // is anything hunting them?
       let threat = null;
@@ -902,7 +951,8 @@ export class Life {
         }
       }
       const pd = player.pos.distanceTo(s.centre);
-      const playerNear = pd < 8 && player.size > s.design.length * 0.8;
+      const nearR = mob === 'dart' ? 11 : mob === 'glide' ? 7 : 8;
+      const playerNear = pd < nearR && player.size > s.design.length * 0.8;
       if (playerNear) {
         threat = player.pos;
         threatD = pd;
@@ -950,6 +1000,10 @@ export class Life {
 
         // run from the threat, and swim faster while doing it
         let speed = s.design.length * 2.6 + 0.35;
+        if (mob === 'dart') speed *= 0.75 + 1.7 * burst;
+        else if (mob === 'glide') speed *= 0.8;
+        else if (mob === 'weave') speed *= 1.12;
+        else if (mob === 'hover') speed *= 0.65;
         if (threat) {
           _axis.subVectors(m.pos, threat);
           const td = _axis.length();
@@ -1072,7 +1126,7 @@ export class Life {
             h.state = 'lunge';
             h.lungeT = 0;
           }
-        } else if (h.state === 'patrol' && able && chasing < 2) {
+        } else if (h.state === 'patrol' && able && chasing < this.maxChasers) {
           chasing++;
           if (d < 9) {
             h.state = 'lunge';
@@ -1084,7 +1138,7 @@ export class Life {
       }
 
       // a bigger hunter is a little faster, but not as much as its size grows
-      let speed = (h.baseSize * 0.85 + 0.7) * Math.min(1.35, Math.max(1, h.size / h.baseSize));
+      let speed = (h.baseSize * 0.85 + 0.7) * Math.min(1.35, Math.max(1, h.size / h.baseSize)) * (this.hunterSpeed || 1);
       if (bigger) {
         // smaller than the player: run, do not hunt
         _v.copy(h.pos).sub(player.pos);
@@ -1169,7 +1223,7 @@ export class Life {
     h.pos.copy(_v);
     h.home.copy(_v);
     // the same slot keeps its part in the pack: runts come back as runts
-    h.ratio = this.mixHunters ? (h.slot % 2 === 0 ? rand(0.6, 0.78) : rand(1.28, 1.5)) : 1.35;
+    h.ratio = this.mixHunters ? (h.slot % 2 === 0 ? rand(0.6, 0.78) : rand(1.28, 1.5)) : this.predator ? this.predator.hunterRatio : 1.35;
     h.size = Math.max(h.baseSize, player.size * h.ratio);
     h.fish.scale.setScalar(h.size / 2);
     h.fish.position.copy(h.pos);
