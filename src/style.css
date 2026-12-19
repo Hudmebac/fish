@@ -595,6 +595,45 @@ button.on {
 .track .food { background: linear-gradient(90deg, #5ad08a, #b8f0a0); }
 .track .rest { background: linear-gradient(90deg, #4aa8ff, #9fe4ff); }
 
+/* touch screen: a round Swim button under the left thumb, so the fish keeps
+   swimming without a finger held on the water. Drag the water to steer. */
+#swimBtn {
+  display: none;
+  position: absolute;
+  left: 16px;
+  bottom: calc(140px + env(safe-area-inset-bottom));
+  width: 78px;
+  height: 78px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(168, 224, 255, 0.35);
+  background: rgba(5, 20, 30, 0.62);
+  backdrop-filter: blur(6px);
+  color: #bff4ff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.1s;
+}
+#swimBtn:active { transform: scale(0.95); }
+#swimBtn:focus { outline: none; }
+#swimBtn:focus-visible {
+  outline: 2px solid rgba(111, 230, 255, 0.9);
+  outline-offset: 3px;
+}
+#swimBtn.on {
+  background: linear-gradient(160deg, #9ff2ff, #45b8d8);
+  border-color: rgba(214, 250, 255, 0.95);
+  color: #032430;
+  box-shadow: 0 0 18px rgba(111, 230, 255, 0.55);
+}
+html.is-touch #swimBtn { display: flex; }
+
 /* the buttons sit above the hosting badge too, in one tidy row */
 #ctrl {
   position: absolute;
@@ -1052,10 +1091,17 @@ button.mini {
     bottom: calc(66px + env(safe-area-inset-bottom));
   }
   #ctrl button {
-    padding: 11px 14px;
+    padding: 11px 12px;
     font-size: 11px;
     border-radius: 12px;
   }
+  /* smaller fixed widths, so the row clears the depth card and the Swim button */
+  #pulseBtn { min-width: 6.4em; }
+  #sound { min-width: 7.8em; }
   #radar { right: 12px; bottom: calc(114px + env(safe-area-inset-bottom)); }
+  #swimBtn { width: 84px; height: 84px; left: 14px; bottom: calc(138px + env(safe-area-inset-bottom)); font-size: 12px; }
+}
+@media (max-width: 720px) and (pointer: coarse) {
+  #swimBtn { width: 78px; height: 78px; left: 12px; bottom: calc(126px + env(safe-area-inset-bottom)); }
 }
 

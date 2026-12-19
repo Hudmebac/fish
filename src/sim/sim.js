@@ -194,6 +194,8 @@ export class Sim {
     this.predatorRound = 1;
     this.predInfo = null;
     this.awaitingNextRound = false;
+    // touch screen: the Swim button keeps the fish moving without a finger on the water
+    this.autoSwim = false;
     this.startLength = this.design.length;
     this.stats = { health: 100, food: 100, rest: 100 };
     this.run = { time: 0, eaten: 0, round: 1, goalSize: 3, goalEat: 20, clock: '0:00', deepest: 0, placesSeen: 1, treasure: 0, best: 0, beatBest: false };
@@ -373,6 +375,7 @@ export class Sim {
       sound: document.getElementById('sound'),
       soundMenu: document.getElementById('soundMenu'),
       pulseBtn: document.getElementById('pulseBtn'),
+      swimBtn: document.getElementById('swimBtn'),
       radar: document.getElementById('radar'),
       aim: document.getElementById('aim'),
       depthM: document.getElementById('depthM'),
@@ -482,6 +485,7 @@ export class Sim {
     });
 
     if (this.ui.pulseBtn) this.ui.pulseBtn.addEventListener('click', () => this.pulse());
+    if (this.ui.swimBtn) this.ui.swimBtn.addEventListener('click', () => this.toggleAutoSwim());
     if (this.ui.radar) this.radarCtx = this.ui.radar.getContext('2d');
 
     document.getElementById('random').addEventListener('click', () => this.randomise());
@@ -788,6 +792,22 @@ export class Sim {
     this.restart(true);
   }
 
+  /* touch screen: the Swim button toggles a steady forward swim. Tap it
+     again and the fish glides to a stop, so rest can come back. */
+  toggleAutoSwim() {
+    this.setAutoSwim(!this.autoSwim);
+    this.sfx.ui();
+  }
+
+  setAutoSwim(on) {
+    this.autoSwim = !!on;
+    const b = this.ui.swimBtn;
+    if (!b) return;
+    b.classList.toggle('on', this.autoSwim);
+    b.setAttribute('aria-pressed', String(this.autoSwim));
+    b.textContent = this.autoSwim ? 'Swim on' : 'Swim';
+  }
+
   setProgress(p, text) {
     if (this.ui.bar) this.ui.bar.style.width = `${Math.round(p * 100)}%`;
     if (this.ui.loadText) this.ui.loadText.textContent = text;
@@ -848,6 +868,7 @@ export class Sim {
     this.ui.goalMode.textContent = this.mode.name;
     this.stats = { health: 100, food: 100, rest: 100 };
     const pred = this.mode.id === 'predator' ? predatorRoundInfo(this.predatorRound) : null;
+    this.setAutoSwim(false);
     this.run = {
       time: 0,
       eaten: 0,
@@ -901,7 +922,7 @@ export class Sim {
     this.clearPulse();
     if (this.ui.gaugeBot) this.ui.gaugeBot.textContent = String(Math.round(this.place.depth));
     this.showHint(this.touch
-      ? 'Hold to swim · drag to steer · Pulse lights the gold'
+      ? 'Tap Swim to go · drag to steer · Pulse lights the gold'
       : 'Mouse steers · W glide · F pulse · low over the sand finds gold', 9000);
     if (pred) {
       const hunt = pred.hunters ? ` · ${pred.hunters} big hunter${pred.hunters === 1 ? '' : 's'}` : '';
@@ -1097,16 +1118,17 @@ export class Sim {
     el.classList.add('show');
     // the marker gets stronger when food is close enough to reach
     const L = this.design.length;
-    const food = this.life.nearestFood(mouth, 1.4 + L * 0.5, L);
+    const food = this.life.nearestFood(mouth, 2.0 + L * 0.7, L);
     el.classList.toggle('near', !!food && food.dist < this.foodReach(food, L));
   }
 
-  /* how close the mouth must be to eat this kind of food */
+  /* how close the mouth must be to eat this kind of food. The mouth is a
+     wide scoop: food is caught when it touches the lips, not the centre. */
   foodReach(food, L) {
-    if (food.type === 'hunter') return 0.9 + L * 0.4;
-    if (food.type === 'plankton') return 0.95 + L * 0.4;
-    if (food.type === 'plant') return 0.9 + L * 0.3;
-    return 0.75 + L * 0.25;
+    if (food.type === 'hunter') return 1.25 + L * 0.45;
+    if (food.type === 'plankton') return 1.3 + L * 0.5;
+    if (food.type === 'plant') return 1.25 + L * 0.45;
+    return 1.15 + L * 0.4;
   }
 
   /* take the pulse away at once: new swim, death or the end card */
@@ -1376,7 +1398,7 @@ export class Sim {
     this.showHint(this.vision
       ? 'Deep sight on · V to turn it off'
       : this.touch
-        ? 'Hold to swim · drag to steer'
+        ? 'Tap Swim to go · drag to steer'
         : 'Mouse steers · W glide · Shift burst · Space up · C down', 4000);
   }
 
@@ -1456,9 +1478,10 @@ export class Sim {
     const L = this.design.length;
 
     let thrust = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-    // a finger on the water swims. Lift it and the fish glides to a stop, so
-    // rest comes back and the camera shows the fish again.
-    if (this.touch) thrust = this.pointer.dragging ? 1 : 0;
+    // touch screen: a finger on the water swims, and the Swim button keeps
+    // the fish going on its own. Tap it again and the fish glides to a stop,
+    // so rest comes back and the camera shows the fish again.
+    if (this.touch) thrust = this.pointer.dragging || this.autoSwim ? 1 : 0;
 
     // the fish follows where you point it
     let turn = wrap(this.aimYaw - this.player.yaw) * 2.4;
@@ -1501,8 +1524,8 @@ export class Sim {
 
     // --- eat what the mouth touches
     const mouth = _mouth.copy(this.player.pos).addScaledVector(this.player.heading, L * 0.5);
-    if (this.player.speed > 0.7) this.life.attract(mouth, 2.4, dt);
-    const food = this.life.nearestFood(mouth, 0.75 + L * 0.5, L);
+    if (this.player.speed > 0.7) this.life.attract(mouth, 3.2, dt);
+    const food = this.life.nearestFood(mouth, 1.35 + L * 0.62, L);
     // food is caught as soon as it touches the mouth
     if (food && food.dist < this.foodReach(food, L)) this.onEat(food);
     this.updateAim(mouth);
@@ -1955,6 +1978,7 @@ export class Sim {
   /* -------------------------------------------------------- the death scene */
   die() {
     if (this.state !== 'swim') return;
+    this.setAutoSwim(false);
     this.music.setQuiet(true);
     this.sfx.death();
     this.clearPulse();
