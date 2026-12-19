@@ -2,6 +2,8 @@ import { Sim } from './sim/sim.js';
 
 function boot() {
   try {
+    // inside the desktop app there is nothing to download, so the link is hidden
+    document.documentElement.classList.toggle('is-desktop', !!(window.abyssDesktop && window.abyssDesktop.desktop));
     window.sim = new Sim();
   } catch (err) {
     console.error('Boot failed', err);

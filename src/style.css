@@ -1046,9 +1046,44 @@ button.mini {
 }
 .picks b { color: #eaf7ff; font-weight: 600; }
 .picks i { font-style: normal; opacity: 0.4; margin: 0 6px; }
-.foot-actions { display: flex; gap: 8px; }
+.foot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .foot-actions button { flex: 1; }
 .foot-actions .ghost { flex: 0 0 auto; min-width: 104px; }
+/* download link in the menu footer: play here in the browser, or install on Windows */
+#downloadBtn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, transform 0.16s;
+}
+#downloadBtn:hover {
+  background: rgba(111, 230, 255, 0.14);
+  border-color: rgba(111, 230, 255, 0.55);
+  color: #f2fbff;
+}
+#downloadBtn:active { transform: translateY(1px); }
+#downloadBtn:focus { outline: none; }
+#downloadBtn:focus-visible {
+  outline: 2px solid rgba(111, 230, 255, 0.9);
+  outline-offset: 2px;
+}
+/* no installer link in the installed app, and none on a touch screen */
+html.is-touch #downloadBtn,
+html.is-desktop #downloadBtn { display: none; }
 .big {
   padding: 13px 18px;
   font-size: 13px;
